@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAMBAL GP - 8-kart racer: 3 tracks, 3 laps, item boxes, drift mini-turbo</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #0b0f22; overflow: hidden;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  #wrap {
+    height: 100%; display: flex; align-items: center; justify-content: center;
+  }
+  canvas#game {
+    width: min(100vw, 160vh); height: auto; aspect-ratio: 1280 / 800;
+    display: block; background: #14245e;
+    box-shadow: 0 12px 48px rgba(0,0,0,0.55);
+    touch-action: none; cursor: pointer;
+  }
+  #autotest-results {
+    position: fixed; left: 12px; top: 12px; z-index: 10;
+    background: rgba(8,12,26,0.92); color: #d8ffe2;
+    padding: 14px 18px; border-radius: 10px; font-size: 15px; line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="800">
+    SAMBAL GP needs a browser with canvas support. Race 8 karts over 3 laps on
+    Volcano Sambal, Rice Terrace and Neon Harbor with item boxes and drift boosts.
+  </canvas>
+</div>
+<script src="src/config-tracks.js"></script>
+<script src="src/audio-synth.js"></script>
+<script src="src/input-controls.js"></script>
+<script src="src/items-weapons.js"></script>
+<script src="src/physics-ai.js"></script>
+<script src="src/render-road.js"></script>
+<script src="src/render-karts-hud.js"></script>
+<script src="src/shots-staged.js"></script>
+<script src="src/main-game.js"></script>
+</body>
+</html>
