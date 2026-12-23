@@ -1,105 +1,237 @@
-// SAMBAL GP - keyboard + mouse input: arrows/WASD drive, Shift drifts,
-// Space/E fires the held item, P pauses, R restarts, M mutes, Enter starts.
-// Mouse: click menu cards/buttons, hold left/right side of the road to steer,
-// click the item slot to use the item. Pointer position is tracked for menus.
-'use strict';
+// SAMBAL GP - input-controls.js
+// Input state: keyboard, mouse, touch
+// Exposes global Input
+
 (function () {
-  var SG = window.SG = window.SG || {};
+  'use strict';
 
-  SG.Input = {
-    keys: {},
-    mouseX: 0, mouseY: 0, mouseDown: false,
-    itemPressed: false,       // edge-triggered, consumed by the main loop
-    pausePressed: false,
-    restartPressed: false,
-    startPressed: false,
-    colorPressed: false,
-    trackPressed: 0,          // 1..3 when number keys pick a track on the menu
+  const CANVAS_W = 1280;
+  const CANVAS_H = 800;
 
-    attachInputHandlers: function (canvas, onFirstGesture, onCanvasClick) {
-      var input = SG.Input;
-      window.addEventListener('keydown', function (e) {
-        var k = e.key.toLowerCase();
-        if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].indexOf(k) >= 0) e.preventDefault();
-        if (onFirstGesture) onFirstGesture();
-        if (e.repeat) return;
-        input.keys[k] = true;
-        if (k === ' ' || k === 'e') input.itemPressed = true;
-        if (k === 'p' || k === 'escape') input.pausePressed = true;
-        if (k === 'r') input.restartPressed = true;
-        if (k === 'enter') input.startPressed = true;
-        if (k === 'c') input.colorPressed = true;
-        if (k === '1' || k === '2' || k === '3') input.trackPressed = parseInt(k, 10);
-        if (k === 'm' && SG.AudioEngine) SG.AudioEngine.toggleMute();
-      });
-      window.addEventListener('keyup', function (e) {
-        input.keys[e.key.toLowerCase()] = false;
-      });
-      function toCanvasCoords(e) {
-        var rect = canvas.getBoundingClientRect();
-        return {
-          x: (e.clientX - rect.left) * (SG.W / rect.width),
-          y: (e.clientY - rect.top) * (SG.H / rect.height)
-        };
-      }
-      canvas.addEventListener('mousemove', function (e) {
-        var p = toCanvasCoords(e); input.mouseX = p.x; input.mouseY = p.y;
-      });
-      canvas.addEventListener('mousedown', function (e) {
-        var p = toCanvasCoords(e);
-        input.mouseX = p.x; input.mouseY = p.y; input.mouseDown = true;
-        if (onFirstGesture) onFirstGesture();
-        if (onCanvasClick) onCanvasClick(p.x, p.y);
-      });
-      window.addEventListener('mouseup', function () { input.mouseDown = false; });
-      canvas.addEventListener('touchstart', function (e) {
-        var t = e.touches[0];
-        if (!t) return;
-        var p = toCanvasCoords(t);
-        input.mouseX = p.x; input.mouseY = p.y; input.mouseDown = true;
-        if (onFirstGesture) onFirstGesture();
-        if (onCanvasClick) onCanvasClick(p.x, p.y);
-        e.preventDefault();
-      }, { passive: false });
-      canvas.addEventListener('touchend', function () { input.mouseDown = false; });
-    },
-
-    // Driving intents read once per frame by the physics step.
-    steerDirection: function () {
-      var k = SG.Input.keys, dir = 0;
-      if (k['arrowleft'] || k['a']) dir -= 1;
-      if (k['arrowright'] || k['d']) dir += 1;
-      // Holding the mouse on the left/right third of the screen also steers.
-      if (dir === 0 && SG.Input.mouseDown) {
-        if (SG.Input.mouseX < SG.W * 0.36) dir = -1;
-        else if (SG.Input.mouseX > SG.W * 0.64) dir = 1;
-      }
-      return dir;
-    },
-    wantsAccelerate: function () {
-      var k = SG.Input.keys;
-      return !!(k['arrowup'] || k['w'] || (SG.Input.mouseDown && SG.Input.mouseY < SG.H * 0.45));
-    },
-    wantsBrake: function () {
-      var k = SG.Input.keys;
-      return !!(k['arrowdown'] || k['s']);
-    },
-    wantsDrift: function () {
-      var k = SG.Input.keys;
-      return !!(k['shift'] || k['x']);
-    },
-    // Edge flags are cleared after the main loop reads them.
-    consumeEdgeFlags: function () {
-      var input = SG.Input;
-      var flags = {
-        item: input.itemPressed, pause: input.pausePressed,
-        restart: input.restartPressed, start: input.startPressed,
-        color: input.colorPressed, track: input.trackPressed
-      };
-      input.itemPressed = input.pausePressed = input.restartPressed = false;
-      input.startPressed = input.colorPressed = false;
-      input.trackPressed = 0;
-      return flags;
-    }
+  const Input = {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    drift: false,
+    item: false,
+    mouseX: 0,
+    mouseY: 0,
+    mouseDown: false,
+    pressed: {},
   };
+
+  const KEY_MAP = {
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    KeyA: 'left',
+    KeyD: 'right',
+    KeyW: 'up',
+    KeyS: 'down',
+    ShiftLeft: 'drift',
+    ShiftRight: 'drift',
+    Space: 'item',
+    KeyE: 'item',
+    Enter: 'item',
+    KeyP: 'pause',
+    Escape: 'pause',
+    KeyR: 'reset',
+    KeyM: 'mute',
+    KeyC: 'camera',
+    Digit1: 'camera1',
+    Digit2: 'camera2',
+    Digit3: 'camera3',
+  };
+
+  function getCanvas() {
+    return document.getElementById('game');
+  }
+
+  function updateMousePos(e) {
+    const canvas = getCanvas();
+    if (!canvas) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = CANVAS_W / rect.width;
+    const scaleY = CANVAS_H / rect.height;
+
+    Input.mouseX = (e.clientX - rect.left) * scaleX;
+    Input.mouseY = (e.clientY - rect.top) * scaleY;
+
+    Input.mouseX = Math.max(0, Math.min(CANVAS_W, Input.mouseX));
+    Input.mouseY = Math.max(0, Math.min(CANVAS_H, Input.mouseY));
+  }
+
+  function updateTouchPos(e) {
+    const canvas = getCanvas();
+    if (!canvas) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = CANVAS_W / rect.width;
+    const scaleY = CANVAS_H / rect.height;
+
+    const touch = e.touches[0] || e.changedTouches[0];
+    if (!touch) return;
+
+    Input.mouseX = (touch.clientX - rect.left) * scaleX;
+    Input.mouseY = (touch.clientY - rect.top) * scaleY;
+
+    Input.mouseX = Math.max(0, Math.min(CANVAS_W, Input.mouseX));
+    Input.mouseY = Math.max(0, Math.min(CANVAS_H, Input.mouseY));
+  }
+
+  function handleKeyDown(e) {
+    const action = KEY_MAP[e.code];
+    if (!action) return;
+
+    if (action === 'pause' || action === 'reset' || action === 'mute' || action === 'camera' ||
+        action === 'camera1' || action === 'camera2' || action === 'camera3') {
+      Input.pressed[action] = true;
+      e.preventDefault();
+      return;
+    }
+
+    Input[action] = true;
+    Input.pressed[action] = true;
+    e.preventDefault();
+  }
+
+  function handleKeyUp(e) {
+    const action = KEY_MAP[e.code];
+    if (!action) return;
+
+    if (action === 'pause' || action === 'reset' || action === 'mute' || action === 'camera' ||
+        action === 'camera1' || action === 'camera2' || action === 'camera3') {
+      Input.pressed[action] = false;
+      return;
+    }
+
+    Input[action] = false;
+    Input.pressed[action] = false;
+  }
+
+  function handleMouseDown(e) {
+    if (e.button !== 0) return;
+    Input.mouseDown = true;
+    updateMousePos(e);
+    e.preventDefault();
+  }
+
+  function handleMouseUp(e) {
+    if (e.button !== 0) return;
+    Input.mouseDown = false;
+    e.preventDefault();
+  }
+
+  function handleMouseMove(e) {
+    updateMousePos(e);
+  }
+
+  function handleTouchStart(e) {
+    Input.mouseDown = true;
+    updateTouchPos(e);
+
+    const canvas = getCanvas();
+    if (canvas && e.target === canvas) {
+      e.preventDefault();
+    }
+
+    handleTouchSteer(e);
+  }
+
+  function handleTouchEnd(e) {
+    Input.mouseDown = false;
+    Input.left = false;
+    Input.right = false;
+
+    if (e.touches.length > 0) {
+      handleTouchSteer(e);
+    }
+  }
+
+  function handleTouchMove(e) {
+    updateTouchPos(e);
+    handleTouchSteer(e);
+    e.preventDefault();
+  }
+
+  function handleTouchSteer(e) {
+    const canvas = getCanvas();
+    if (!canvas) return;
+
+    const rect = canvas.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+
+    for (let i = 0; i < e.touches.length; i++) {
+      const touch = e.touches[i];
+      const touchX = touch.clientX;
+
+      if (touchX < centerX) {
+        Input.left = true;
+        Input.right = false;
+      } else {
+        Input.left = false;
+        Input.right = true;
+      }
+      break;
+    }
+  }
+
+  function handleContextMenu(e) {
+    e.preventDefault();
+  }
+
+  function clearPressed() {
+    for (const key in Input.pressed) {
+      if (Input.pressed[key]) {
+        Input.pressed[key] = false;
+      }
+    }
+  }
+
+  function wasPressed(action) {
+    return Input.pressed[action] === true;
+  }
+
+  function consumePress(action) {
+    if (Input.pressed[action]) {
+      Input.pressed[action] = false;
+      return true;
+    }
+    return false;
+  }
+
+  function init() {
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keyup', handleKeyUp);
+
+    const canvas = getCanvas();
+    if (canvas) {
+      canvas.addEventListener('mousedown', handleMouseDown);
+      canvas.addEventListener('mouseup', handleMouseUp);
+      canvas.addEventListener('mousemove', handleMouseMove);
+      canvas.addEventListener('contextmenu', handleContextMenu);
+      canvas.addEventListener('touchstart', handleTouchStart, { passive: false });
+      canvas.addEventListener('touchend', handleTouchEnd, { passive: false });
+      canvas.addEventListener('touchmove', handleTouchMove, { passive: false });
+    }
+
+    window.addEventListener('blur', () => {
+      Input.left = false;
+      Input.right = false;
+      Input.up = false;
+      Input.down = false;
+      Input.drift = false;
+      Input.item = false;
+      Input.mouseDown = false;
+    });
+  }
+
+  window.Input = Input;
+  window.Input.init = init;
+  window.Input.clearPressed = clearPressed;
+  window.Input.wasPressed = wasPressed;
+  window.Input.consumePress = consumePress;
 })();
